@@ -1,0 +1,11 @@
+# never commit secrets
+.env
+*.env
+!*.env.example
+.credentials
+*.key
+*.pem
+*_token
+*_pat
+*.sql
+store.db*

@@ -1,0 +1,13 @@
+<!-- Render ```mermaid blocks on GitHub Pages (github.com renders them natively) -->
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  document.querySelectorAll("div.language-mermaid, pre.language-mermaid").forEach((el) => {
+    const d = document.createElement("pre");
+    d.className = "mermaid";
+    d.textContent = el.textContent;
+    el.replaceWith(d);
+  });
+  mermaid.initialize({ startOnLoad: false, theme: "default" });
+  await mermaid.run({ querySelector: ".mermaid" });
+</script>
+<style>.main-content table{display:table;width:100%} pre.mermaid{background:none;border:0;text-align:center}</style>

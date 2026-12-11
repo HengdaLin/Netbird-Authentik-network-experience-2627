@@ -1,0 +1,23 @@
+{
+	admin off
+	auto_https off
+}
+
+netbird.test.lab:443 {
+	tls /certs/netbird.test.lab.crt /certs/netbird.test.lab.key
+
+	# Native gRPC (needs HTTP/2 cleartext to backend)
+	@grpc header Content-Type application/grpc*
+	reverse_proxy @grpc h2c://netbird-server:80
+
+	# Combined server paths (relay, signal, management, OAuth2)
+	@backend path /relay* /ws-proxy/* /api/* /oauth2/*
+	reverse_proxy @backend netbird-server:80
+
+	# Dashboard (everything else)
+	reverse_proxy /* netbird-dashboard:80
+}
+
+http://netbird.test.lab:80 {
+	redir https://{host}{uri} permanent
+}

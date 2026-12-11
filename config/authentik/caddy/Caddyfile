@@ -1,0 +1,16 @@
+{
+	# Internal-only lab: never talk to ACME/Let's Encrypt.
+	# Caddy issues certs from its own built-in CA; the root cert is exported to
+	# /opt/authentik/ca.crt so clients (NetBird VM) can trust it.
+	skip_install_trust
+}
+
+# Pin both names to Caddy's internal CA. (.test.lab is not a public TLD
+# and 10.50.0.10 is a private IP, so ACME could never work for them anyway.)
+# NOTE: HTTPS by bare IP (https://10.50.0.10) does not work: curl/clients send
+# no SNI for IP URLs and Caddy cannot select a certificate. Clients must map
+# 10.50.0.10 -> authentik.test.lab in /etc/hosts and use the FQDN.
+authentik.test.lab {
+	tls internal
+	reverse_proxy server:9000
+}
