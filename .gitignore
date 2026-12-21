@@ -9,3 +9,6 @@
 *_pat
 *.sql
 store.db*
+**/docentenportaal-code/venv/
+**/docentenportaal-code/.env
+**/docentenportaal-code/portal.db

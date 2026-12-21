@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <title>Docentenportaal - VM & NetBird</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; max-width: 920px; margin: 40px auto; padding: 20px; }
+        .card { background: #1e293b; padding: 25px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); margin-bottom: 24px; }
+        h1, h2 { color: #38bdf8; margin-top: 0; }
+        .alert { padding: 12px; border-radius: 6px; margin-bottom: 15px; }
+        .success { background: #065f46; color: #d1fae5; }
+        .error { background: #7f1d1d; color: #fee2e2; }
+        .section { margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #334155; }
+        label { display: block; margin: 6px 0; }
+        .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
+        select, input[type="number"], input[type="text"], input[type="date"] {
+            padding: 8px; border-radius: 5px; border: 1px solid #475569;
+            background: #0f172a; color: #fff;
+        }
+        .scroll-list { max-height: 220px; overflow-y: auto; background: #0f172a; padding: 10px; border-radius: 6px; border: 1px solid #334155; }
+        .scroll-list.compact { max-height: 130px; margin-bottom: 14px; }
+        .chip-box { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+        .ip-chip {
+            display: inline-flex; align-items: center; gap: 8px;
+            background: #0f172a; padding: 6px 12px; border-radius: 6px;
+            border: 1px solid #38bdf8; font-size: 14px;
+        }
+        .ip-chip.exclude { border-color: #f87171; }
+        .ip-chip button { background: transparent; color: #f87171; border: none; padding: 0; font-size: 16px; line-height: 1; cursor: pointer; }
+        .ip-range-box { background: #0f172a; padding: 14px; border-radius: 6px; border: 1px solid #334155; margin: 12px 0; }
+        .ip-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+        .ip-row span.row-label { width: 75px; font-size: 14px; color: #94a3b8; }
+        .ip-octet { width: 58px; text-align: center; }
+        .ip-dot { font-weight: bold; color: #94a3b8; }
+        button { background: #0284c7; color: white; border: none; padding: 9px 16px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+        button:hover { background: #0369a1; }
+        .btn-secondary { background: #334155; padding: 8px 12px; font-size: 13px; }
+        .btn-secondary:hover { background: #475569; }
+        .btn-danger { background: #991b1b; padding: 5px 10px; font-size: 12px; }
+        .btn-danger:hover { background: #b91c1c; }
+        .header { display: flex; justify-content: space-between; align-items: center; }
+        a { color: #94a3b8; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #334155; }
+        th { color: #38bdf8; }
+        .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+        .badge-active { background: #065f46; color: #d1fae5; }
+        .badge-expired, .badge-revoked { background: #7f1d1d; color: #fee2e2; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="header">
+            <h1>VM & NetBird Portaal</h1>
+            <div>Ingelogd als <strong>{{ user.get('name') or user.get('email') }}</strong> | <a href="/logout">Uitloggen</a></div>
+        </div>
+
+        {% if message %}<div class="alert success">{{ message }}</div>{% endif %}
+        {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+
+        <form method="POST">
+            <div class="section">
+                <h2>1. Selecteer User(s)</h2>
+                <div class="controls">
+                    <input type="text" id="userSearch" placeholder="Zoek op naam of e-mail..." style="flex: 1; min-width: 180px;">
+                    <select id="groupFilter">
+                        <option value="ALL">Alle groepen</option>
+                        {% for g in auth_groups %}
+                            <option value="{{ g.pk }}">{{ g.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="button" class="btn-secondary" onclick="toggleVisible('.user-item', true)">Selecteer zichtbare</button>
+                    <button type="button" class="btn-secondary" onclick="toggleVisible('.user-item', false)">Deselecteer zichtbare</button>
+                </div>
+
+                <div class="scroll-list" id="userList">
+                    {% for u in users %}
+                        <label class="user-item"
+                               data-search="{{ (u.name or '')|lower }} {{ (u.email or '')|lower }}"
+                               data-groups="{{ u.groups | join(',') }}">
+                            <input type="checkbox" name="users" value="{{ u.email }}">
+                            {{ u.name or u.username }} ({{ u.email }})
+                        </label>
+                    {% else %}
+                        <p>Geen users gevonden in Authentik.</p>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="section">
+                <h2>2. NetBird Toegang & Geldigheid</h2>
+                <label><input type="checkbox" name="enable_netbird" checked> NetBird Setup Key aanmaken & mailen</label>
+
+                <div class="controls" style="margin-top: 10px;">
+                    <label style="margin: 0;">Toegang geldig tot en met:</label>
+                    <input type="date" name="expiry_date" value="{{ default_expiry }}" required>
+                </div>
+
+                <div style="margin-top: 12px; margin-bottom: 6px;">Kies VLAN-groep(en):</div>
+                <div class="controls">
+                    <input type="text" id="vlanSearch" placeholder="Zoek VLAN..." style="flex: 1; min-width: 180px;">
+                    <button type="button" class="btn-secondary" onclick="toggleVisible('.vlan-item', true)">Selecteer alle</button>
+                    <button type="button" class="btn-secondary" onclick="toggleVisible('.vlan-item', false)">Deselecteer alle</button>
+                </div>
+                <div class="scroll-list compact">
+                    {% for g in vlan_groups %}
+                        <label class="vlan-item" data-search="{{ g.name|lower }}">
+                            <input type="checkbox" name="vlan_groups" value="{{ g.id }}">
+                            {{ g.name }}
+                        </label>
+                    {% else %}
+                        <p>Geen VLAN-groepen gevonden in NetBird.</p>
+                    {% endfor %}
+                </div>
+
+                <div style="margin-top: 10px;">Manueel IP-adres toevoegen (enkel toegang tot deze machine):</div>
+                <div class="controls" style="margin-top: 6px;">
+                    <input type="text" id="manualIpInput" placeholder="bijv. 10.50.21.23 of 10.50.21.23/32" style="width: 260px;">
+                    <button type="button" onclick="addIpChip('manual')">+ Add</button>
+                </div>
+
+                <div id="manualIpSection" style="display: none; margin-top: 10px;">
+                    <div style="font-size: 14px; color: #94a3b8;">Manueel added IP-Adres:</div>
+                    <div class="chip-box" id="manualIpList"></div>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2>3. VM Provisioning (Terraform)</h2>
+                <label><input type="checkbox" name="enable_vm"> VM's aanvragen via Terraform (geïsoleerd per student)</label>
+
+                <label>OS / Type:
+                    <select name="os_template" style="width: 220px;">
+                        <option value="debian-12">Debian 12 (VM)</option>
+                        <option value="ubuntu-24.04">Ubuntu 24.04 (VM)</option>
+                        <option value="lxc-debian">Debian LXC Container (CT)</option>
+                        <option value="lxc-ubuntu">Ubuntu LXC Container (CT)</option>
+                        <option value="proxmox-ve">Proxmox VE (Nested)</option>
+                        <option value="windows-server">Windows Server</option>
+                    </select>
+                </label>
+                <label>CPU Cores: <input type="number" name="cores" value="2" min="1" max="16" style="width: 100px;"></label>
+                <label>RAM (MB): <input type="number" name="ram" value="2048" step="512" min="512" style="width: 100px;"></label>
+                <label>Disk (GB): <input type="number" name="disk" value="20" step="5" min="10" style="width: 100px;"></label>
+
+                <div class="ip-range-box">
+                    <div style="margin-bottom: 10px; font-weight: 600; color: #38bdf8;">VM IP-range (Start IP → Eind IP)</div>
+                    <div class="ip-row">
+                        <span class="row-label">Start IP:</span>
+                        <input type="number" name="ip_start_1" class="ip-octet" min="0" max="255" value="10"><span class="ip-dot">.</span>
+                        <input type="number" name="ip_start_2" class="ip-octet" min="0" max="255" value="50"><span class="ip-dot">.</span>
+                        <input type="number" name="ip_start_3" class="ip-octet" min="0" max="255" value="20"><span class="ip-dot">.</span>
+                        <input type="number" name="ip_start_4" class="ip-octet" min="0" max="255" value="100">
+                    </div>
+                    <div class="ip-row">
+                        <span class="row-label">Eind IP:</span>
+                        <input type="number" name="ip_end_1" class="ip-octet" min="0" max="255" value="10"><span class="ip-dot">.</span>
+                        <input type="number" name="ip_end_2" class="ip-octet" min="0" max="255" value="50"><span class="ip-dot">.</span>
+                        <input type="number" name="ip_end_3" class="ip-octet" min="0" max="255" value="20"><span class="ip-dot">.</span>
+                        <input type="number" name="ip_end_4" class="ip-octet" min="0" max="255" value="150">
+                    </div>
+
+                    <div style="margin-top: 12px; font-size: 14px;">Exclude IP-adressen binnen range (optioneel, bijv. al bezet):</div>
+                    <div class="controls" style="margin-top: 6px; margin-bottom: 0;">
+                        <input type="text" id="excludeIpInput" placeholder="bijv. 10.50.20.105" style="width: 220px;">
+                        <button type="button" onclick="addIpChip('exclude')">+ Add</button>
+                    </div>
+                    <div id="excludeIpSection" style="display: none; margin-top: 10px;">
+                        <div style="font-size: 13px; color: #f87171;">Uitgesloten IP-adressen:</div>
+                        <div class="chip-box" id="excludeIpList"></div>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" style="font-size: 16px; padding: 12px 24px;">Uitvoeren</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="header">
+            <h2>Overzicht Toegewezen Toegang & VM's</h2>
+            <form method="POST" action="/cleanup-expired" style="margin: 0;">
+                <button type="submit" class="btn-secondary">Verlopen toegang opruimen</button>
+            </form>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>User</th>
+                    <th>VLAN(s)</th>
+                    <th>Manuele IP's</th>
+                    <th>Eigen VM (Terraform)</th>
+                    <th>Geldig tot</th>
+                    <th>Status</th>
+                    <th>Actie</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in assignments %}
+                <tr>
+                    <td>{{ a.student_email }}</td>
+                    <td>{{ a.vlans }}</td>
+                    <td>{{ a.manual_ips }}</td>
+                    <td>{{ a.vm_ip or 'Wacht op Terraform...' }}</td>
+                    <td>{{ a.expires_at }}</td>
+                    <td><span class="badge badge-{{ a.status }}">{{ a.status }}</span></td>
+                    <td>
+                        {% if a.status == 'active' %}
+                        <form method="POST" action="/revoke/{{ a.id }}" style="margin: 0;">
+                            <button type="submit" class="btn-danger">Intrekken</button>
+                        </form>
+                        {% else %}
+                        -
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7">Nog geen toewijzingen geregistreerd.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        const searchInput = document.getElementById("userSearch");
+        const groupFilter = document.getElementById("groupFilter");
+        const userItems = document.querySelectorAll(".user-item");
+
+        function filterUsers() {
+            const query = searchInput.value.toLowerCase();
+            const selectedGroup = groupFilter.value;
+            userItems.forEach(item => {
+                const textMatch = item.dataset.search.includes(query);
+                const groups = item.dataset.groups ? item.dataset.groups.split(",") : [];
+                const groupMatch = (selectedGroup === "ALL") || groups.includes(selectedGroup);
+                item.style.display = (textMatch && groupMatch) ? "block" : "none";
+            });
+        }
+        searchInput.addEventListener("input", filterUsers);
+        groupFilter.addEventListener("change", filterUsers);
+
+        const vlanSearch = document.getElementById("vlanSearch");
+        const vlanItems = document.querySelectorAll(".vlan-item");
+        vlanSearch.addEventListener("input", () => {
+            const query = vlanSearch.value.toLowerCase();
+            vlanItems.forEach(item => {
+                item.style.display = item.dataset.search.includes(query) ? "block" : "none";
+            });
+        });
+
+        function toggleVisible(selector, checked) {
+            document.querySelectorAll(selector).forEach(item => {
+                if (item.style.display !== "none") {
+                    item.querySelector("input[type='checkbox']").checked = checked;
+                }
+            });
+        }
+
+        const chipSets = { manual: new Set(), exclude: new Set() };
+
+        function addIpChip(type) {
+            const isManual = (type === "manual");
+            const input = document.getElementById(isManual ? "manualIpInput" : "excludeIpInput");
+            const list = document.getElementById(isManual ? "manualIpList" : "excludeIpList");
+            const section = document.getElementById(isManual ? "manualIpSection" : "excludeIpSection");
+            const fieldName = isManual ? "manual_ips" : "excluded_ips";
+
+            let val = input.value.trim();
+            if (!val) return;
+            if (isManual && !val.includes("/")) val = val + "/32";
+            if (!isManual && val.includes("/")) val = val.split("/")[0];
+
+            if (chipSets[type].has(val)) { input.value = ""; return; }
+            chipSets[type].add(val);
+
+            const chip = document.createElement("div");
+            chip.className = isManual ? "ip-chip" : "ip-chip exclude";
+            chip.innerHTML = `
+                <span>${val}</span>
+                <input type="hidden" name="${fieldName}" value="${val}">
+                <button type="button" title="Verwijder">&times;</button>
+            `;
+            chip.querySelector("button").addEventListener("click", () => {
+                chipSets[type].delete(val);
+                chip.remove();
+                if (chipSets[type].size === 0) section.style.display = "none";
+            });
+
+            list.appendChild(chip);
+            section.style.display = "block";
+            input.value = "";
+            input.focus();
+        }
+
+        document.getElementById("manualIpInput").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") { e.preventDefault(); addIpChip("manual"); }
+        });
+        document.getElementById("excludeIpInput").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") { e.preventDefault(); addIpChip("exclude"); }
+        });
+    </script>
+</body>
+</html>
