@@ -12,3 +12,6 @@ store.db*
 **/docentenportaal-code/venv/
 **/docentenportaal-code/.env
 **/docentenportaal-code/portal.db
+**/orchestrator-code/venv/
+**/orchestrator-code/.env
+**/orchestrator-code/group_state.json
