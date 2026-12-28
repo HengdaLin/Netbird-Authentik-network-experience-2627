@@ -72,12 +72,20 @@ NETBIRD_API_TOKEN=<NETBIRD_PERSONAL_ACCESS_TOKEN>
 # Terraform Webhook (optioneel voor lokale tests)
 TERRAFORM_WEBHOOK_URL=
 
-# SMTP (Mailpit lokaal)
-SMTP_HOST=127.0.0.1
-SMTP_PORT=1025
-SMTP_USER=
-SMTP_PASS=
-SMTP_FROM=portaal@test.lab
+# SMTP (Gmail, bevestigd werkend end-to-end ✅ — zie §8)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=<gmail-adres>
+SMTP_PASS=<gmail-app-password>   # 2FA verplicht op het Google-account
+SMTP_FROM=<gmail-adres>
+
+# Alternatief voor lokale tests zonder echte mail (Mailpit):
+# SMTP_HOST=127.0.0.1
+# SMTP_PORT=1025
+# SMTP_USER=
+# SMTP_PASS=
+# SMTP_FROM=portaal@test.lab
+
 ```
 
 ---
@@ -186,3 +194,72 @@ python app.py
 | `OAuthError: invalid_client` | Verkeerde `AUTHENTIK_CLIENT_SECRET` of verkeerde auth-methode | Controleer de secret in `.env` tegenover Authentik, herstart `app.py` volledig en zorg dat `token_endpoint_auth_method: client_secret_post` is ingesteld. |
 | `Permission denied` in Authentik | Ingelogde gebruiker is geen lid van de `teachers`-groep | Log in met een docentenaccount of voeg de gebruiker in Authentik toe aan de groep `teachers`. |
 | `[Errno 111] Connection refused` bij mailen | Mailpit draait niet op poort `1025` | Start Mailpit op container 501 met `mailpit &` en controleer de inbox op `http://10.50.50.10:8025`. |
+
+
+## 8. Mailbeveiliging: Microsoft Safe Links mitigatie ✅
+
+### 8.1 Probleem
+VIVES gebruikt Microsoft Defender for Office 365 (Safe Links/ATP). Dit herschrijft
+automatisch elke URL in een binnenkomende e-mail naar een
+`eur01.safelinks.protection.outlook.com/?url=...`-redirect — ook wanneer die URL
+als platte tekst in een `netbird up`-commando staat (niet enkel bij een klikbare
+`<a href>`-link). Hierdoor werd het gekopieerde commando onbruikbaar:
+
+```
+netbird up --setup-key ... --management-url https://eur01.safelinks.protection.outlook.com/?url=...
+```
+
+### 8.2 Oorzaak
+De mails werden verstuurd als platte tekst (`EmailMessage.set_content()`). Safe
+Links herschrijft actief elke herkenbare URL in de body, ongeacht opmaak.
+
+### 8.3 Oplossing
+`send_email()` in `app.py` (docentenportaal) bouwt nu ook een HTML-variant van de
+mail op (`multipart/alternative`), waarbij het commando in een `<pre>`-blok staat
+in plaats van als losse tekst:
+
+```python
+def send_email(to_email, subject, body, command=None):
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = os.getenv("SMTP_FROM", "portaal@test.lab")
+    msg["To"] = to_email
+    msg.set_content(body)  # platte-tekst fallback
+
+    if command:
+        html_body = (
+            "<pre style='font-family:inherit;white-space:pre-wrap;'>"
+            + body.replace("\n", "<br>")
+            + "</pre>"
+            + "<p><b>Commando:</b></p>"
+            + f"<pre style='background:#f4f4f4;padding:8px;border-radius:4px;'>{command}</pre>"
+        )
+        msg.add_alternative(html_body, subtype="html")
+    ...
+```
+
+Dit werkt volgens hetzelfde principe als een Discord-codeblok (` ``` `): de inhoud
+wordt niet als een klikbare link/embed behandeld, enkel als geformatteerde tekst.
+
+> ⚠️ Dit is een mitigatie, geen garantie. Outlook/Defender-gedrag kan per
+> tenant-configuratie verschillen. Als Safe Links ooit toch ook `<pre>`-inhoud
+> zou gaan herschrijven, is de enige echt waterdichte oplossing een link naar
+> een eigen pagina (bv. het docentenportaal zelf) i.p.v. het commando in de mail.
+
+### 8.4 Bugfix: ontbrekende `https://`
+Bij het herschrijven kwam ook aan het licht dat de NetBird-commando's in
+`app.py` nog `http://netbird.test.lab` gebruikten (zonder "s"). NetBird's CLI
+vereist een schema in `--management-url`; zonder schema of met het verkeerde
+schema faalt het commando met `invalid URI for request`. Gefixt naar
+`https://netbird.test.lab`.
+
+### 8.5 Testresultaten
+| Test | Resultaat |
+|---|---|
+| Mail ontvangen in Outlook (extern/Gmail-afzender) | ✅ Afgeleverd, met verwachte "externe afzender"-waarschuwing |
+| Commando in mail NIET herschreven door Safe Links | ✅ Bevestigd via screenshot — commando staat er letterlijk, geen `safelinks.protection.outlook.com`-redirect |
+| Commando uitvoeren vanaf Windows-client | ✅ `Connected` |
+| Juiste VLAN-resources zichtbaar in NetBird-client | ✅ VLAN_10, VLAN_20, VLAN_21 — alle 3 actief |
+
+**Conclusie:** volledige flow (portaal → setup-key → mail → NetBird-client →
+verbinding met juiste VLAN's) end-to-end geverifieerd zonder manuele tussenstap.

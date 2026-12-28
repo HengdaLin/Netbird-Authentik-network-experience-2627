@@ -143,14 +143,14 @@ bepalen wie nieuw is, en gebruikt dan stap 2 om de mail te personaliseren.
 ---
 
 ## 6. Volgende stappen ⏳
-* Orchestrator moet voor elke nieuwe/verwijderde pk uit stap 1 een losse
-  `/users/<pk>/`-call doen voor het e-mailadres (zie §5, stap 2) —
-  bevestigd werkend, geen serializer-aanpassing nodig.
-* Serializer/API-call uitbreiden zodat `users_obj` ook het e-mailadres bevat
-  (momenteel enkel `pk` + `username`), nodig om de mail te kunnen versturen.
 * Productie-webhook-URL + bearer-token via **Webhook Header Mapping**
   (`return {"Authorization": "Bearer <token>"}`).
-* JSON-contract afstemmen met het Terraform-team voor VM-aanvragen.
+* JSON-contract afstemmen met het Terraform-team voor VM-aanvragen
+  (het docentenportaal heeft hiervoor al een eigen contract uitgewerkt,
+  zie `3_docenten_portaal.md` §5.C — nog te bepalen of de orchestrator
+  dit hergebruikt of dat beide systemen apart blijven).
+* `ufw`-regel beperken tot het Docker-bridge-subnet i.p.v. "Anywhere"
+  (zie Valkuil #3).
 
 ---
 
@@ -188,15 +188,23 @@ publieke HTTPS-naam:
 AUTHENTIK_URL=http://localhost:9000
 ```
 
-### Geteste resultaten
+### Geteste resultaten (incl. mailverzending, 26/12)
 ```
 LID VERWIJDERD uit netbird-klas2CO: pk=17 username=testgebruiker-H
 NIEUW LID in netbird-klas2CO: pk=17 username=testgebruiker-H
   email=hengda.lin+testgebruiker@student.vives.be
 ```
+```
+NIEUW LID in netbird-klas2CO: pk=18 username=testgmail email=hengda.lin+testgmail@student.vives.be
+Mail verzonden naar hengda.lin+testgmail@student.vives.be
+POST /webhook HTTP/1.1" 200 —
+```
 
-
-
+```
+Mail bevestigd toegekomen in de echte VIVES-inbox. Daarnaast bevestigd
+robuust onder een niet-groep-event (`model_updated` op de user zelf,
+`group_pk` gelijk aan de user-pk): correct genegeerd met `200`, geen crash.
+```
 
 ### Robuustheid (opgelost ✅)
 `get_group_members()` geeft nu `None` terug bij een 404 (groep bestaat niet —
@@ -208,63 +216,111 @@ zulke events netjes met een `200`-response in plaats van te crashen op een
 * `remove_user` → `LID VERWIJDERD` gelogd
 * `add_user` → `NIEUW LID` + e-mailadres gelogd
 
+---
 
+## 8. E-mailverzending (bevestigd werkend end-to-end ✅)
 
+### Gekozen aanpak
+Een **Gmail-testaccount** met een **App Password**, via `python-dotenv`
+(`.env`, genegeerd door git) ingeladen in zowel `test_smtp.py` als
+`webhook_listener.py`.
+
+### Integratie in `webhook_listener.py`
+De `send_mail()`-functie wordt nu aangeroepen in de `add_user`-flow,
+meteen na het ophalen van de nieuwe student z'n gegevens. Bevestigd
+werkend: zie §7, "Geteste resultaten".
+
+### Scope-verduidelijking (ongewijzigd)
+De **docent** verstuurt de effectieve mails naar studenten zelf via
+het docentenportaal (zie `3_docenten_portaal.md`). Deze orchestrator
+blijft een apart PoC/demo-pad, niet het productiekanaal.
 
 ---
 
-## 8. E-mailverzending (in uitvoering ⏳)
+## 9. Gemockte Terraform-koppeling & tweede mail (VM-inloggegevens) ⏳
 
-### Scope-verduidelijking
-De **docent** verstuurt de effectieve mails naar studenten zelf via een
-mailmerge-achtig systeem (niet door deze orchestrator). Mailverzending vanuit
-dit prototype dient dus enkel om de **orchestrator-logica te demonstreren/
-testen** (PoC), niet als het uiteindelijke productiekanaal.
+### Doel
+Zonder dat het Terraform-team al een echt endpoint heeft opgeleverd, toont de
+orchestrator toch de volledige verwachte flow: na de NetBird-toegangsmail volgt
+ook automatisch een **tweede mail** met (voorlopig fictieve) VM-inloggegevens,
+zodat het eindresultaat van de automatisatie zichtbaar is.
 
-### Mailserver-keuze
-* **VIVES/Microsoft 365-account:** geprobeerd, maar **geblokkeerd** — het
-  account heeft MFA (Microsoft Authenticator) actief staan, en VIVES laat
-  geen basis-SMTP-authenticatie (enkel wachtwoord) toe op zulke accounts.
-  Een app-wachtwoord instellen is als student niet mogelijk (vereist
-  IT-tenant-instelling). ❌ *Niet bruikbaar voor dit prototype.*
-* **Gekozen aanpak:** een **Gmail-testaccount** met een **App Password**
-  (via 2FA + `myaccount.google.com/apppasswords`), enkel voor demo-doeleinden.
-  ⏳ *Nog op te zetten/testen.*
+### Werking
+`build_terraform_payload()` stelt een JSON-payload op volgens hetzelfde
+contract als het docentenportaal (zie `3_docenten_portaal.md` §5.C):
+`requested_by`, `isolate_per_student`, `student_vms`, `vm_specs`, `callback_url`.
 
-### Testscript (`test_smtp.py`) ⏳
-```python
-import smtplib
-import ssl
-from email.message import EmailMessage
+`send_to_terraform()`:
+* stuurt dit door naar `TERRAFORM_WEBHOOK_URL` **als** die is ingevuld in `.env`;
+* valt anders (of bij een netwerkfout) terug op een **GEMOCKT antwoord**:
+  een willekeurig IP in `10.50.20.x`, gebruikersnaam `student`, wachtwoord
+  `ChangeMe123!`.
 
-SMTP_HOST = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USER = "<test-account>@gmail.com"
-SMTP_PASSWORD = "xxxx xxxx xxxx xxxx"   # Gmail App Password
+De tweede mail ("Jouw VM-inloggegevens") wordt op basis van dat antwoord
+verstuurd, met expliciet **"(Demo: deze gegevens zijn GEMOCKT...)"** in de
+mailtekst zelf, zodat er geen onduidelijkheid is dat dit nog geen echte
+Terraform-uitrol is.
 
-msg = EmailMessage()
-msg["Subject"] = "Testmail orchestrator"
-msg["From"] = SMTP_USER
-msg["To"] = "hengda.lin+testgebruiker@student.vives.be"
-msg.set_content("Dit is een testmail vanuit het orchestrator-prototype.")
+> ⏳ **Nog te doen:** zodra het Terraform-team een echt endpoint oplevert,
+> `TERRAFORM_WEBHOOK_URL` invullen in `.env` — de code valt dan vanzelf terug
+> van mock naar een echte `requests.post()`-aanroep, zonder verdere
+> codewijziging. Of dit praktisch al mogelijk is hangt af van de
+> netwerkbereikbaarheid tussen je prive-laptop en het schoolnetwerk — zie de
+> kanttekening hieronder.
 
-context = ssl.create_default_context()
-with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
-    server.starttls(context=context)
-    server.login(SMTP_USER, SMTP_PASSWORD)
-    server.send_message(msg)
+### Verwacht antwoordformaat & hoe aan te passen indien anders
 
-print("Verzonden!")
+De code verwacht op dit moment dat Terraform exact dit teruggeeft (ofwel
+rechtstreeks als response op de `POST`, ofwel via de callback):
+
+```json
+{
+  "vms": [
+    {
+      "email": "student1@student.vives.be",
+      "ip": "10.50.20.134",
+      "username": "student",
+      "password": "ChangeMe123!"
+    }
+  ]
+}
 ```
 
-### Geplande mail-inhoud (eerste iteratie) ⏳
-Voor nu enkel een **melding met dummy-tekst** (geen echte NetBird setup-key)
-om de verzending zelf te testen, los van de NetBird API-integratie. Een
-latere iteratie voegt de echte, unieke NetBird setup-key + groep-attributen
-(IP-range/VLAN) toe aan de mailinhoud.
+Dit wordt in `send_to_terraform()` zo verwerkt:
+```python
+for vm in terraform_response.get("vms", []):
+    vm["email"]      # moet overeenkomen met een email uit student_vms in de payload
+    vm["ip"]
+    vm["username"]
+    vm["password"]
+```
 
-### Volgende stappen ⏳
-1. Gmail-testaccount + App Password aanmaken
-2. `test_smtp.py` draaien, bevestigen dat mail aankomt
-3. Mail-logica integreren in `webhook_listener.py` (bij `NIEUW LID`-events)
-4. Pas daarna: echte NetBird setup-key-generatie via de NetBird API toevoegen
+**Als het Terraform-team een ander formaat teruggeeft**, pas je enkel dit
+stukje aan — de rest van de flow (mail opstellen en versturen) blijft gelijk.
+Twee veelvoorkomende varianten:
+
+* **Andere key-namen** (bv. `ip_address` i.p.v. `ip`, `user` i.p.v. `username`):
+  ```python
+  for vm in terraform_response.get("vms", []):
+      ip = vm.get("ip") or vm.get("ip_address")
+      username = vm.get("username") or vm.get("user")
+  ```
+
+* **Geneste structuur** (bv. `{"result": {"instances": [...]}}` i.p.v. een
+  platte `vms`-lijst op het hoogste niveau):
+  ```python
+  vms = terraform_response.get("result", {}).get("instances", [])
+  ```
+
+⏳ *Dit is nog hypothetisch — zodra het Terraform-team hun echte contract
+doorgeeft, hier het effectieve formaat + de aangepaste parsing-code invullen.*
+
+> ⚠️ **Netwerkkanttekening (nog niet getest):** deze PoC draait momenteel op
+> je eigen laptop, **thuis, buiten het schoolnetwerk** — niet op het
+> Proxmox-lab op school. Een echte Terraform-koppeling zou moeten draaien op
+> een VM **binnen** het schoolnetwerk. Of `send_to_terraform()` in de praktijk
+> een echte `TERRAFORM_WEBHOOK_URL` kan bereiken hangt dus af van hoe die twee
+> netwerken (thuis-PoC vs. school-VM) met elkaar verbonden zijn (VPN, firewall,
+> routing) — dit is **nog niet uitgetest** en een mogelijke bron van dezelfde
+> soort firewall-/bereikbaarheidsproblemen als Valkuil #3 in §7.
+

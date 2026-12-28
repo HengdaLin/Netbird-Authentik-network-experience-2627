@@ -73,12 +73,22 @@ def login_required(f):
     return decorated
 
 
-def send_email(to_email, subject, body):
+def send_email(to_email, subject, body, command=None):
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = os.getenv("SMTP_FROM", "portaal@test.lab")
     msg["To"] = to_email
-    msg.set_content(body)
+    msg.set_content(body)  # platte-tekst fallback
+
+    if command:
+        html_body = (
+            "<pre style='font-family:inherit;white-space:pre-wrap;'>"
+            + body.replace("\n", "<br>")
+            + "</pre>"
+            + "<p><b>Commando:</b></p>"
+            + f"<pre style='background:#f4f4f4;padding:8px;border-radius:4px;'>{command}</pre>"
+        )
+        msg.add_alternative(html_body, subtype="html")
 
     host = os.getenv("SMTP_HOST", "127.0.0.1")
     port = int(os.getenv("SMTP_PORT", 1025))
@@ -334,13 +344,12 @@ def index():
                             f"- Netwerk(en) / VLAN: {vlans_text}\n"
                             f"- Specifieke IP-adressen: {ips_text}{vm_note}\n"
                             f"- Geldig tot en met: {expiry_date_str}\n\n"
-                            f"Setup Key: {key}\n"
-                            f"Commando: netbird up --setup-key {key} --management-url {NETBIRD_URL}\n\n"
                             f"Na {expiry_date_str} vervalt je toegang automatisch.\n"
                             f"Succes!"
                         )
+                        command = f"netbird up --setup-key {key} --management-url https://netbird.test.lab"
                         try:
-                            send_email(email, "Jouw NetBird toegang voor het labo", body)
+                            send_email(email, "Jouw NetBird toegang voor het labo", body, command=command)
                             successes.append(f"Mail verstuurd naar {email}")
                         except Exception as e:
                             errors.append(f"Mail niet verstuurd naar {email} (SMTP-fout): {e}")
@@ -448,11 +457,11 @@ def terraform_callback():
                 f"Je hebt exclusief toegang tot jouw eigen VM:\n\n"
                 f"IP-adres: {ip}\n"
                 f"Gebruikersnaam: {username}\n"
-                f"Wachtwoord: {password}\n"
-                f"SSH: ssh {username}@{ip}\n\n"
+                f"Wachtwoord: {password}\n\n"
                 f"Zorg dat je eerst verbonden bent met NetBird."
             )
-            send_email(email, "Je labo VM is klaar!", body)
+            command = f"ssh {username}@{ip}"
+            send_email(email, "Je labo VM is klaar!", body, command=command)
             sent.append(email)
 
     return jsonify({"status": "ok", "emails_sent": sent}), 200
